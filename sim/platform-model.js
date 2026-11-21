@@ -94,9 +94,26 @@ function findLanding(platforms, query) {
     // 目标在下面：中间那些线（比目标更高的）这段时间里都不算落点
     if (skipAbove !== null && now < skipAboveUntil && line < skipAbove - C.PLATFORM_SNAP) continue;
 
-    if (isOccluded(platforms, p, cx, line)) continue;
+    const contactX = hasBody ? (Math.max(bodyL, p.x) + Math.min(bodyR, p.x + p.w)) / 2 : cx;
+    if (isOccluded(platforms, p, contactX, line)) continue;
 
     if (!best || line < best.line) best = { line, platform: p };
+  }
+  return best;
+}
+
+// 保持接触时只在实际脚印下找可见底框；同高但在另一边的窗口不是支撑。
+function supportAt(list, line, left, right, floorLine) {
+  let best = null, bestRank = -1, bestDelta = Infinity;
+  for (const p of list) {
+    const y = p.y + p.h, delta = Math.abs(y - line);
+    const l = Math.max(left, p.x), r = Math.min(right, p.x + p.w);
+    if (r <= l || delta > C.PLATFORM_SNAP || floorLine - y < C.PLATFORM_MIN_GAP) continue;
+    if (isOccluded(list, p, (l + r) / 2, y)) continue;
+    const rank = r - l >= (right - left) * C.PLATFORM_HALF_OFF ? 1 : 0;
+    if (rank > bestRank || (rank === bestRank && delta < bestDelta)) {
+      best = p; bestRank = rank; bestDelta = delta;
+    }
   }
   return best;
 }
@@ -106,4 +123,4 @@ function anyUsable(platforms, floorLine) {
   return platforms.some(p => floorLine - (p.y + p.h) >= C.PLATFORM_MIN_GAP);
 }
 
-module.exports = { normalize, findLanding, isOccluded, covers, anyUsable };
+module.exports = { normalize, findLanding, supportAt, isOccluded, covers, anyUsable };

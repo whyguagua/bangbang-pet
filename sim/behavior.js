@@ -44,10 +44,22 @@ function stopWalkForJump(e) {
   e.walkDir = 0;
 }
 
+/**
+ * 起跳就等于离开脚下那条线：`onPlatform` 是「站在窗口底框上」的标记，
+ * 飞在半空还挂着它的话，resolveHeads 的「落头」判定会被 `|| e.onPlatform` 整段跳过
+ * —— 从平台上大跳下来踩到同伴头上就不会弹（用户 m07688）。平台线也一并清掉，
+ * 免得 flying 期间 platformLine 还指向一条已经离开的线。
+ */
+function leftGround(e) {
+  e.onPlatform = false;
+  e.platformLine = 0;
+}
+
 /** 小跳：固定 280~440，只够抬个头。 */
 function smallJump(e, rng, env) {
   e.vy = -rand(rng || Math.random, C.SMALL_JUMP_MIN, C.SMALL_JUMP_MAX) * carryFactor(e, env);
   stopWalkForJump(e);
+  leftGround(e);
   e.grounded = false;
   e.freeFall = false;     // 自己跳的，不算「掉下来」
   e.passOnLand = false;
@@ -63,6 +75,7 @@ function bigJump(e, env) {
   const vy = Math.sqrt(2 * C.GRAVITY * rise);
   e.vy = -Math.min(vy, C.BIG_JUMP_MAX_VY) * carryFactor(e, env);
   stopWalkForJump(e);
+  leftGround(e);
   e.grounded = false;
   e.hopPending = true;
   e.freeFall = false;

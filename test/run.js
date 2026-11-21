@@ -1193,9 +1193,26 @@ test('35 standing on a window ledge drops back to the taskbar after the linger l
 
   const evs = run(w, 2500);             // 跨过上限
   ok(evs.some(ev => ev.type === 'platform-timeout'), 'must report platform-timeout after ' + LING + ' ms');
+  ok(!evs.some(ev => ev.freeFall && ev.line === 700), 'must not bounce off the ledge just released');
   ok(!e.onPlatform, 'no longer standing on the ledge');
   run(w, 4000);
   near(e.y + e.size - (e.footInset || 0), w.floorLine, 0.6, 'falls back to the taskbar');
+});
+
+test('equally high disjoint windows do not steal a resting pet when z order changes', () => {
+  const w = makeWorld({ usePlatforms: true, behave: false });
+  const e = solo(w);
+  const under = { x: 400, y: 300, w: 500, h: 400 }, away = { x: 0, y: 300, w: 200, h: 400 };
+  w.setPlatforms([under, away], w.time);
+  e.x = 500; e.y = 500; e.grounded = false;
+  run(w, 2000);
+  ok(e.onPlatform && e.grounded, 'initially settled');
+  for (let i = 0; i < 10; i++) {
+    w.setPlatforms(i % 2 ? [under, away] : [away, under], w.time);
+    const events = run(w, 100);
+    ok(!events.some(ev => ev.type === 'platform-edge' || ev.type === 'platform-gone'), 'false release');
+    ok(e.onPlatform && e.grounded && e.vy === 0, 'must remain at rest');
+  }
 });
 
 // ---------------------------------------------------------------- 36 悬空过半直接掉
@@ -1594,10 +1611,10 @@ test('49 landing on a ledge pet presses it down; the top pet stays on the ledge 
   const lineY = feetOnLine(e);
   near(lineY, 500, 0.6, 'base feet on the ledge line');
 
-  // 从很近的地方放到头上
+  // 从头顶上方「踩」下来（脚底在头顶线上方一点，落下来这一帧才越过 —— 用户 m07952 的踩塌条件）
   rider.physicsOn = true;
   rider.x = e.x;
-  rider.y = e.y - 60;
+  rider.y = w.headOf(e).line - 20 - rider.size + lineInset(rider);
   rider.vy = 0; rider.vx = 0; rider.grounded = false; rider.state = 'air';
   // 逐帧跑到压塌那一帧为止（再跑久一点底座就落回任务栏、弹起来了）
   let crush = null;
@@ -1938,8 +1955,85 @@ test('65 a screen-overlay tool that steals the foreground is ignored', () => {
     'a real fullscreen game (different exe) still hides the pets, case-insensitively');
 });
 
-// ---------------------------------------------------------------- 输出
+test('66 a big jump started on a window ledge still does the small head bounce', () => {
+  // 用户 m07688：站在窗口底框上大跳下来、踩到同伴头上不弹。
+  // 根因：behavior.bigJump/smallJump 起跳时没清 onPlatform，
+  // 飞行途中仍带着「站在底框上」的标记 → resolveHeads 的落头判定整段被跳过。
+  const w = makeWorld({ usePlatforms: true, behave: false, rng: mulberry32(66) });
+  const [a, b] = w.entities;
+  w.entities[2].physicsOn = false;
+  const line = 700;                       // 底框线：B 的头顶（约 632）在它上面，先撞头
+  w.setPlatforms([{ x: 0, y: line - 100, w: 400, h: 100, pid: 7, z: 1 }], w.time);
 
+  b.x = 700;
+  b.y = w.restSpot(b);
+  b.vy = 0;
+  b.grounded = true;
+  run(w, 200);
+
+  a.x = 120;
+  a.y = line - a.size + (a.footInset || 0);
+  a.onPlatform = true;
+  a.platformLine = line;
+  a.vy = 0;
+  a.grounded = true;
+  a.state = 'platform';
+  run(w, 200);
+
+  w.bigJump(a.id);
+  ok(a.onPlatform === false, 'starting a jump must clear the platform flag');
+  ok(a.platformLine === 0, 'starting a jump must clear platformLine');
+
+  a.vx = 520;                              // 侧向飞过去踩 B 的头
+  const events = run(w, 1200);
+  const head = events.find(ev => ev.type === 'head-bounce' && ev.id === a.id && ev.on === b.id);
+  ok(head, 'big jump from a ledge must still bounce off a head');
+});
+
+// ---------------------------------------------------------------- 67 不是「踩下来」就不压塌（m07952）
+
+test('67 a pet dropped level with a ledge pet head must not press it down (m07952)', () => {
+  // 用户 m07952：下面那只从底下跳上来、或者自己拖上去贴着同伴头顶松手，
+  // 平台上的同伴以前会被莫名压下去（鬼畜）。现在只认「从头顶线上面带向下速度踩下来」。
+  const w = makeWorld({ rng: mulberry32(67), usePlatforms: true, behave: false });
+  const e = solo(w);
+  const other = w.entities[1];
+  const ledge = { x: 200, y: 300, w: 800, h: 200, pid: 42, z: 1 };   // 底边 500
+  w.setPlatforms([ledge], w.time);
+
+  e.x = 500;
+  e.y = 500 - e.size + lineInset(e) - 40;
+  e.vy = 0; e.grounded = false; e.state = 'air';
+  run(w, 1200);
+  ok(e.onPlatform, 'base standing on the ledge');
+  const headLine = w.headOf(e).line;
+
+  // ① 拖到头顶线下方 80px 松手（身体压着头，但脚底从来没在头顶线上面）
+  other.physicsOn = true;
+  other.x = e.x;
+  other.y = headLine + 80 - other.size + lineInset(other);
+  other.vy = 0; other.vx = 0; other.grounded = false; other.state = 'air';
+  other.onHeadId = 0;
+  e.prevY = e.y;
+  let crush = 0;
+  for (let i = 0; i < 180; i++) {
+    crush += run(w, C.TICK_MS).filter(ev => ev.type === 'platform-crush').length;
+  }
+  ok(crush === 0, 'dropping a pet level with the head must not press the ledge pet down, crush=' + crush);
+  ok(e.onPlatform, 'ledge pet still standing on its ledge, onPlatform=' + e.onPlatform);
+
+  // ② 从下面往上穿过头顶线（vy<0）也不能压塌
+  other.onHeadId = 0;
+  other.x = e.x + 20;
+  other.y = headLine + 160 - other.size + lineInset(other);
+  other.vx = 0; other.vy = -1100; other.grounded = false; other.state = 'air';
+  other.onPlatform = false; other.ignorePlatforms = true;
+  const upEvents = run(w, 160);
+  ok(!upEvents.some(ev => ev.type === 'platform-crush'), 'a pet rising through the head line must not crush');
+  ok(e.onPlatform, 'ledge pet untouched while the other one rises through, onPlatform=' + e.onPlatform);
+});
+
+// ---------------------------------------------------------------- 输出
 const summary = [
   '===== 邦邦桌宠 v3 仿真层单测 =====',
   '通过 ' + pass + ' / 失败 ' + fail + ' / 共 ' + (pass + fail),

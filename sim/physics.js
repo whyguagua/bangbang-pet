@@ -102,13 +102,8 @@ function step(e, dt, env) {
   if (env.usePlatforms && e.onPlatform && !e.ignorePlatforms && e.platformLine > 0 &&
       e.vy >= 0 && Math.abs(botNow - e.platformLine) < stickyTol) {
     const list = env.platforms || [];
-    let still = null;
-    const cx = e.x + e.size / 2;
-    for (let i = 0; i < list.length; i++) {
-      const q = list[i];
-      if (Math.abs((q.y + q.h) - e.platformLine) > C.PLATFORM_SNAP) continue;
-      if (cx > q.x && cx < q.x + q.w) { still = q; break; }
-    }
+    const still = platformModel.supportAt(list, e.platformLine, e.x + sideL,
+      e.x + e.size - sideR, floorLine);
     // 落回同一条线：和地面完全同一套（冲击大就弹、小了就踩住），
     // 以前这里直接 vy=0 硬停，跳上去落回来不会弹，跟地面手感不一致（用户 2026-10-24）
     if (still) return landOn(e, e.platformLine, pin, 'platform', wasGrounded);

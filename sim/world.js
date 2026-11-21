@@ -93,6 +93,8 @@ class World {
       dragging: false,
       grabOffset: { x: 0, y: 0 },
       placedAt: -Infinity,
+      // 上一帧的 y：判断「这一帧是不是从上面踩下来」用（用户 m07952 的踩塌条件）
+      prevY: 0,
       samples: []
     };
 
@@ -254,7 +256,8 @@ class World {
       if (!e.onPlatform || !(e.platformLine > 0)) continue;
 
       // 只看「线上还有没有窗口」；横向是否压得住、有没有被盖住另算
-      const p = this.platformAt(e.platformLine);
+      const p = platformModel.supportAt(this.platforms, e.platformLine, e.x + (e.sideL || 0),
+        e.x + e.size - (e.sideR || 0), this.floorLine);
       if (!p) { release(e, 'platform-gone'); continue; }
 
       // 身体有一半以上悬在窗口边缘外 → 先站一小会儿（PLATFORM_TIP_GRACE_MS）再滑下去，
@@ -275,8 +278,6 @@ class World {
       }
 
       const line = p.y + p.h;
-      const cx = e.x + e.size / 2;
-      if (platformModel.isOccluded(this.platforms, p, cx, line)) { release(e, 'platform-gone'); continue; }
 
       // 只是移位/取整造成的几像素偏差：把脚下的线更新成新位置，别把人丢下去
       if (Math.abs(line - e.platformLine) > 0.01) {
@@ -496,6 +497,7 @@ class World {
     // 记住「刚被松手」的时刻：之后 HEAD_PLACE_MS 内落到同伴头上算「主动放上去」→ 站住；
     // 超过就按自由落体处理 → 先弹开（用户 2026-10-23「落在头上直接黏住」）
     e.placedAt = now;
+    e.prevY = e.y;          // 松手这一帧当起点：之后的下落才可能踩塌（用户 m07952）
 
     // 只是原地「点」了一下（没甩、脚底本来就贴着地面）才回去发呆。
     // 半空松手绝不回 idle 排队，否则松手后随时可能被 AI 的下一个动作接走。
@@ -610,6 +612,7 @@ class World {
       const e = this.entities[i];
 
       if (e.physicsOn && !e.dragging) {
+        e.prevY = e.y;        // 本帧起点（判断「从上面踩下来」用，用户 m07952）
         const ev = physics.step(e, dt, env);
         if (ev && ev.landed) {
           ev.id = e.id;
@@ -658,6 +661,9 @@ class World {
         } else if (now - e.platformRestAt >= C.PLATFORM_LINGER_MS) {
           const line = e.platformLine;
           e.platformRestAt = 0;
+          // 已决定从这条线下落，别在下一帧把它又当成下方新碰到的平台。
+          e.tipLine = line;
+          e.tipUntil = now + C.PLATFORM_TIP_COOLDOWN;
           e.onPlatform = false;
           e.platformLine = 0;
           // 逗留超时自己下来：也算「掉下来」，路上磕到别的底框只弹一下，
@@ -957,8 +963,8 @@ class World {
    *
    * 规则：底座 `onPlatform` 时，只要有人落到它头上就压塌 ——
    *   - 底座松手、`ignorePlatforms` 置位，一路掉回任务栏（别半路又踩住别的窗口底框）；
-   *   - 原本站在它头上的人一起松开（不跟着掉，等下一帧自己落到平台线上）；
-   *   - 站在地面（任务栏）上不受影响：那是实心地面，压不下去。
+   * 原本站在它头上的人一起松开（不跟着掉，等下一帧自己落到平台线上）；
+   * 站在地面（任务栏）上不受影响：那是实心地面，压不下去。
    *
    * 返回是否真的压塌了（调用方据此让上面那位先弹开、不钉在正在下掉的底座头上）。
    */
@@ -1089,8 +1095,15 @@ class World {
         // 踩塌：底座站在窗口底框上时扛不住头上多出来的重量 —— 它被压下去（掉回任务栏），
         // 站在它头上的那位则落回平台线上（用户 2026-10-24：这是要的功能，不是 bug）。
         // 压塌后一律先「弹开」再让上面那位自己落到平台上，不直接钉在底座头上。
-        const crushed = this.crushPlatform(best, e, events);
-        if (fast || crushed) {
+        //
+        // **只认「从上面踩下来」（用户 m07952）**：以前只要有人在下落、脚底又落在头顶线
+        // 下方一截（reach 带宽 96px）就压塌 —— 于是下面那只跳上来 / 被拖上来贴着头顶时，
+        // 平台上的同伴莫名其妙被压下去，看着很鬼畜。现在要同时满足：
+        //   ① 它带着明显的向下速度（impact >= HEAD_CRUSH_MIN_VY）；
+        //   ② 上一帧脚底还在头顶线**上方**，这一帧才越过 —— 真是踩下来，不是从下往上蹭。
+        const prevFoot = (Number.isFinite(e.prevY) ? e.prevY : e.y) + e.size - inset;
+        const crossingDown = prevFoot <= h.line + 2 && impact >= C.HEAD_CRUSH_MIN_VY;
+        const crushed = crossingDown ? this.crushPlatform(best, e, events) : false;        if (fast || crushed) {
           const cx = e.x + e.size / 2;
           const dir = cx < (h.x + h.right) / 2 ? -1 : 1;
           let mag = impact * C.HEAD_DAMP;
