@@ -2008,13 +2008,25 @@ test('67 a pet dropped level with a ledge pet head must not press it down (m0795
   ok(e.onPlatform, 'base standing on the ledge');
   const headLine = w.headOf(e).line;
 
-  // ① 拖到头顶线下方 80px 松手（身体压着头，但脚底从来没在头顶线上面）
+  // ① 用鼠标把另一只拖到「脚底刚好在头顶线下方」，再松手（真实操作路径，不是硬塞重叠）
   other.physicsOn = true;
-  other.x = e.x;
-  other.y = headLine + 80 - other.size + lineInset(other);
-  other.vy = 0; other.vx = 0; other.grounded = false; other.state = 'air';
-  other.onHeadId = 0;
-  e.prevY = e.y;
+  other.x = e.x + 1000;                    // 先从远处开始，避免一开始就重叠
+  other.y = 752 - other.size + (other.footInset || 0);
+  other.vy = 0; other.vx = 0; other.grounded = true; other.state = 'idle';
+  other.onHeadId = 0; other.onPlatform = false;
+  run(w, 200);
+  const gx = other.x + other.size / 2;
+  const gy = other.y + other.size / 2;
+  w.pointerDown(other.id, gx, gy, w.time);
+  for (let k = 1; k <= 30; k++) {
+    const wantY = (headLine + 10) - other.size + (other.footInset || 0);
+    const px = other.x + other.size / 2 + ((e.x + other.size / 2) - (other.x + other.size / 2)) * (k / 30);
+    const py = gy + (wantY + other.size / 2 - gy) * (k / 30);
+    w.pointerMove(other.id, px, py, w.time + k * 16);
+    run(w, C.TICK_MS);
+  }
+  run(w, 60);
+  w.pointerUp(other.id, w.time);
   let crush = 0;
   for (let i = 0; i < 180; i++) {
     crush += run(w, C.TICK_MS).filter(ev => ev.type === 'platform-crush').length;
@@ -2031,6 +2043,81 @@ test('67 a pet dropped level with a ledge pet head must not press it down (m0795
   const upEvents = run(w, 160);
   ok(!upEvents.some(ev => ev.type === 'platform-crush'), 'a pet rising through the head line must not crush');
   ok(e.onPlatform, 'ledge pet untouched while the other one rises through, onPlatform=' + e.onPlatform);
+});
+
+// ---------------------------------------------------------------- 68 从下面大跳上来不许把平台上那只顶走
+
+test('68 a pet jumping up under an occupied ledge must not lift the ledge pet', () => {
+  // 用户 m08249 ①：下面的精灵大跳，跳上去以后平台上的同伴被顶离底框、掉回任务栏，
+  // 看着就是「他跳上去，上面的那只被踩下去」。底框从下面本来能穿过（马里奥式），
+  // 但站在上面的人挡住了 —— 顶到人就停在框下面掉回去，两边都不散。
+  const w = makeWorld({ rng: mulberry32(68), usePlatforms: true, behave: false });
+  const [b, a] = w.entities;
+  w.entities[2].physicsOn = false;
+  const line = 500;
+  w.setPlatforms([{ x: 200, y: line - 160, w: 800, h: 160, pid: 42, z: 1 }], w.time);
+  run(w, 900);                                   // 先让平台「变老」（新平台有一段穿透期）
+
+  b.physicsOn = true;
+  b.x = 500;
+  b.y = line - b.size + lineInset(b) - 40;
+  b.vy = 0; b.grounded = false; b.state = 'air';
+  a.physicsOn = false;                           // 先把跳的那只挪开，别干扰它就位
+  a.x = 40;
+  run(w, 900);
+  ok(b.onPlatform, 'ledge pet settled on the ledge');
+  near(b.y + b.size - (b.footInset || 0), line, 1.2, 'ledge pet feet on the line');
+
+  a.physicsOn = true;
+  a.x = 500;
+  a.y = 752 - a.size;
+  a.vy = 0; a.vx = 0; a.grounded = true; a.state = 'idle';
+  a.onPlatform = false; a.onHeadId = 0; a.platformRestAt = 0;
+  run(w, 400);
+
+  w.bigJump(a.id);
+  const events = run(w, 1500);
+  ok(!events.some(ev => ev.type === 'platform-crush'), 'jumping up must not crush the ledge pet');
+  ok(events.some(ev => ev.type === 'ceil-block'), 'the riser is blocked by the occupied ledge underbelly');
+  ok(b.onPlatform, 'ledge pet still standing on its ledge, onPlatform=' + b.onPlatform);
+  near(b.y + b.size - (b.footInset || 0), line, 1.2, 'ledge pet did not get lifted, feet=' + (b.y + b.size - (b.footInset || 0)).toFixed(1));
+});
+
+// ---------------------------------------------------------------- 69 顶着同伴放到平台上，上面那只不许一直跳
+
+test('69 dropping a carried stack onto a ledge must not make the rider keep bouncing', () => {
+  // 用户 m08249 ②：拖着底座（头上还顶着一只）到平台上松手，上面那只一直跳。
+  const w = makeWorld({ rng: mulberry32(69), usePlatforms: true, behave: false });
+  const base = w.entities[0];
+  const top = w.entities[1];
+  w.entities[2].physicsOn = false;
+  const line = 500;
+  w.setPlatforms([{ x: 200, y: line - 160, w: 800, h: 160, pid: 42, z: 1 }], w.time);
+  run(w, 900);
+
+  base.physicsOn = true; top.physicsOn = true;
+  base.x = 500; base.y = 752 - base.size; base.vy = 0; base.grounded = true; base.state = 'idle';
+  top.x = base.x;
+  top.y = w.headOf(base).line - top.size + lineInset(top);
+  top.onHeadId = base.id; top.vy = 0; top.vx = 0; top.grounded = true; top.state = 'platform';
+  run(w, 800);
+
+  // 用鼠标把整摞人搬到平台上方
+  const gx = base.x + base.size / 2;
+  const gy = base.y + base.size / 2;
+  w.pointerDown(base.id, gx, gy, w.time);
+  for (let k = 1; k <= 60; k++) {
+    const wantFoot = 700 - k * 4;
+    w.pointerMove(base.id, gx, (wantFoot - base.size) + base.size / 2, w.time + k * 16);
+    run(w, C.TICK_MS);
+  }
+  w.pointerUp(base.id, w.time);
+
+  const events = run(w, 3000);
+  const bounces = events.filter(ev => ev.type === 'head-bounce').length;
+  ok(bounces === 0, 'rider must not keep bouncing after the stack is dropped, bounces=' + bounces);
+  ok(base.onPlatform, 'base stands on the ledge, onPlatform=' + base.onPlatform);
+  ok(top.onHeadId === base.id, 'rider still on the base head, onHeadId=' + top.onHeadId);
 });
 
 // ---------------------------------------------------------------- 输出

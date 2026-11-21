@@ -614,6 +614,9 @@ class World {
       if (e.physicsOn && !e.dragging) {
         e.prevY = e.y;        // 本帧起点（判断「从上面踩下来」用，用户 m07952）
         const ev = physics.step(e, dt, env);
+        // 上升途中顶到「上面站着同伴的底框」：底框本身从下面能穿，但人挡住 ——
+        // 把人顶上去的话，平台上那只就被举离底框、掉回任务栏（用户 2026-11-21）。
+        if (e.vy < -1) this.blockOccupiedCeiling(e, events);
         if (ev && ev.landed) {
           ev.id = e.id;
           events.push(ev);
@@ -750,6 +753,45 @@ class World {
 
   // ---------------------------------------------------------------- 角色互撞
 
+  /**
+   * 上升途中顶到「有人站着的窗口底框」：底框从下面本来能穿过（马里奥式），但站在上面的
+   * 同伴挡在这里 —— 任由它从下面把人顶上去，平台上那只就被举离底框、掉回任务栏
+   * （用户 2026-11-21「下面的精灵大跳跳上去，上面那只被踩下去」）。
+   * 做法：脑袋顶到那条线时停住并清零上升速度，于是原地落回去，两边都不散。
+   */
+  blockOccupiedCeiling(e, events) {
+    const list = this.platforms;
+    if (!list || !list.length) return;
+    const bb = this.boxOf(e);
+    const prevTop = (Number.isFinite(e.prevY) ? e.prevY : e.y) + (bb.y - e.y);
+    const top = bb.y;
+    if (prevTop <= top) return;              // 这一帧没在往上走
+    for (let i = 0; i < list.length; i++) {
+      const p = list[i];
+      const line = p.y + p.h;                // 底框下沿 = 站在上面那只的脚底
+      if (!(prevTop >= line - 0.5 && top < line)) continue;
+      if (bb.x + bb.w <= p.x || bb.x >= p.x + p.w) continue;
+      let occupied = false;
+      for (let j = 0; j < this.entities.length; j++) {
+        const o = this.entities[j];
+        if (o === e || o.physicsOn === false) continue;
+        if (!o.onPlatform || o.ignorePlatforms || o.onHeadId) continue;
+        if (o.platformLine !== line) continue;
+        if (this.overlapX(e, o) < 6) continue;
+        occupied = true;
+        break;
+      }
+      if (!occupied) continue;
+      e.y += (line - top);                   // 脑袋顶在底框下面
+      e.vy = 0;
+      e.vx *= 0.6;
+      e.grounded = false;
+      e.state = 'air';
+      if (events) events.push({ type: 'ceil-block', id: e.id, line });
+      return;
+    }
+  }
+
   collide(events) {
     const list = this.entities;
     for (let iter = 0; iter < C.COLLISION_ITER; iter++) {
@@ -829,6 +871,18 @@ class World {
     // 然后突然穿过去掉下来」（用户 m05178）。
     const topMovable = !top.dragging;
     const bottomMovable = !bottom.dragging && !bottomLocked;
+
+    // 下面那只**正往上顶**，而上面那只被底框/同伴钉住了：底框把人钉住了，撞不动。
+    // 以前这里按半半分，把上面那只整个举离底框，随后它掉回任务栏 —— 用户看到的就是
+    // 「下面那只大跳跳上来，平台上那只被顶下去/踩下去」（用户 2026-11-21）。
+    // 现在把上升速度吃掉、只把下面那位往下挪一点点（限幅，避免一帧推穿下面那条底框）。
+    const topLocked = (top.onPlatform && !top.ignorePlatforms) || !!top.onHeadId;
+    if (topLocked && !top.dragging && bottom.vy < -1) {
+      bottom.vy = 0;
+      bottom.y += Math.min(oy + 0.1, 12);
+      this.clampEntity(bottom);
+      return;
+    }
 
     if (topMovable && bottomMovable) {
       top.y -= half;
@@ -1065,7 +1119,11 @@ class World {
       // 2) 新落下的：脚底越过某个同伴的头顶
       if (e.vy <= 0 || e.onPlatform) continue;
       // 脚底用「细线基准」（可见底边）：和站上头时的对位保持一致，否则会差几像素反复触发
-      const foot = e.y + e.size - this.lineInset(e);
+      const insetLine = this.lineInset(e);
+      const foot = e.y + e.size - insetLine;
+      // 必须「这一帧刚越过头顶线」：上一帧脚底还在线上方。否则是被顶上来 / 贴着头顶
+      // 重叠着 —— 那不是落到头上，当成落头会把人弹上去又掉下来，看着一直在跳（用户 2026-11-21）
+      const prevFootLine = (Number.isFinite(e.prevY) ? e.prevY : e.y) + e.size - insetLine;
       const speedBand = Math.max(24, e.vy * dt + 12);
       const reach = Math.max(speedBand, e.size * 0.6);
 
@@ -1081,6 +1139,7 @@ class World {
         // 每帧把角色顶出一半重叠、重力又压回来 → 看着像慢慢陷进去再卡出去（2026-10-23）。
         if (this.overlapX(e, b) < 6) continue;
         if (foot < h.line - 2 || foot > h.line + reach) continue;
+        if (prevFootLine > h.line + 2) continue;   // 上一帧还在线下面 → 不是落下来，跳过
         if (h.line > bestLine) { bestLine = h.line; best = b; }
       }
       if (best) {
@@ -1098,12 +1157,10 @@ class World {
         //
         // **只认「从上面踩下来」（用户 m07952）**：以前只要有人在下落、脚底又落在头顶线
         // 下方一截（reach 带宽 96px）就压塌 —— 于是下面那只跳上来 / 被拖上来贴着头顶时，
-        // 平台上的同伴莫名其妙被压下去，看着很鬼畜。现在要同时满足：
-        //   ① 它带着明显的向下速度（impact >= HEAD_CRUSH_MIN_VY）；
-        //   ② 上一帧脚底还在头顶线**上方**，这一帧才越过 —— 真是踩下来，不是从下往上蹭。
-        const prevFoot = (Number.isFinite(e.prevY) ? e.prevY : e.y) + e.size - inset;
-        const crossingDown = prevFoot <= h.line + 2 && impact >= C.HEAD_CRUSH_MIN_VY;
-        const crushed = crossingDown ? this.crushPlatform(best, e, events) : false;        if (fast || crushed) {
+        // 平台上的同伴莫名其妙被压下去，看着很鬼畜。现在「这一帧刚越过头顶线」由上面的
+        // 循环过滤保证（prevFootLine），这里只剩速度门槛：慢慢蹭过去不算踩，砸下来才算。
+        const crushed = impact >= C.HEAD_CRUSH_MIN_VY ? this.crushPlatform(best, e, events) : false;
+        if (fast || crushed) {
           const cx = e.x + e.size / 2;
           const dir = cx < (h.x + h.right) / 2 ? -1 : 1;
           let mag = impact * C.HEAD_DAMP;
