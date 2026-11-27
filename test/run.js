@@ -1616,6 +1616,8 @@ test('49 landing on a ledge pet presses it down; the top pet stays on the ledge 
   rider.x = e.x;
   rider.y = w.headOf(e).line - 20 - rider.size + lineInset(rider);
   rider.vy = 0; rider.vx = 0; rider.grounded = false; rider.state = 'air';
+  // 踩塌是「被鼠标拎起来的那只」才有的性质（用户 m08505）：这里代替 pointerDown 给它上膛
+  rider.crushArmed = true;
   // 逐帧跑到压塌那一帧为止（再跑久一点底座就落回任务栏、弹起来了）
   let crush = null;
   for (let i = 0; i < 180 && !crush; i++) {
@@ -2031,6 +2033,67 @@ test('67 a pet dropped level with a ledge pet head must not press it down (m0795
   const upEvents = run(w, 160);
   ok(!upEvents.some(ev => ev.type === 'platform-crush'), 'a pet rising through the head line must not crush');
   ok(e.onPlatform, 'ledge pet untouched while the other one rises through, onPlatform=' + e.onPlatform);
+});
+
+// ---------------------------------------------------------------- 68 只有被拎起来的那只才压塌（m08505）
+
+test('68 only a mouse-picked pet presses a ledge pet down (m08505)', () => {
+  // 用户 m08505：只有「我拖拽起来的精灵压倒其他在平台上的精灵」才把人踩下去；
+  // 拖拽的精灵身子底部带这个性质，其他精灵没有，速度停下来后又失去这个性质。
+  const w = makeWorld({ rng: mulberry32(68), usePlatforms: true, behave: false });
+  const base = w.entities[0];
+  const other = w.entities[1];
+  w.entities[2].physicsOn = false;
+  const ledge = { x: 200, y: 300, w: 800, h: 200, pid: 42, z: 1 };   // 底边 500
+  w.setPlatforms([ledge], w.time);
+
+  base.x = 500;
+  base.y = 500 - base.size + lineInset(base) - 40;
+  base.vy = 0; base.grounded = false; base.state = 'air';
+  run(w, 1200);
+  ok(base.onPlatform, 'base standing on the ledge');
+
+  // ① 没被拎起来过的一只自己落到它头上：不压塌
+  other.physicsOn = true;
+  other.x = base.x;
+  other.y = w.headOf(base).line - 20 - other.size + lineInset(other);
+  other.vy = 0; other.vx = 0; other.grounded = false; other.state = 'air';
+  other.crushArmed = false;
+  let crushed = run(w, 900).filter(ev => ev.type === 'platform-crush').length;
+  ok(crushed === 0, 'a pet that was never picked up must not press the ledge pet down, crush=' + crushed);
+  ok(base.onPlatform, 'ledge pet untouched by a passive landing, onPlatform=' + base.onPlatform);
+
+  // ② 用鼠标把它拎起来、放到同伴头顶上松手：压塌
+  run(w, 600);
+  other.x = base.x + 900;                      // 拎到旁边再移回来，走真实拖拽路径
+  other.y = 752 - other.size;
+  other.vy = 0; other.vx = 0; other.grounded = true; other.state = 'idle';
+  other.onHeadId = 0; other.onPlatform = false;
+  run(w, 300);
+  const gx = other.x + other.size / 2;
+  const gy = other.y + other.size / 2;
+  w.pointerDown(other.id, gx, gy, w.time);
+  ok(other.crushArmed, 'picking a pet up arms the crush property');
+  const targetY = w.headOf(base).line - 12 - other.size + lineInset(other);
+  const targetX = base.x + base.size / 2;
+  for (let k = 1; k <= 20; k++) {
+    const px = gx + (targetX - gx) * (k / 20);
+    const py = gy + ((targetY + other.size / 2) - gy) * (k / 20);
+    w.pointerMove(other.id, px, py, w.time + k * 16);
+    run(w, C.TICK_MS);
+  }
+  w.pointerUp(other.id, w.time);
+  // 拖拽路径本身会给一个「甩」的速度（预览位移/时间），这里要的是**轻轻放下**：
+  // 清掉甩动速度，让它自己从头顶线上方 12px 落下去压到同伴头上。
+  other.vx = 0; other.vy = 0; other.prevY = other.y;
+  const evs = run(w, 900);
+  crushed = evs.filter(ev => ev.type === 'platform-crush').length;
+  ok(crushed === 1, 'a mouse-picked pet dropped on the head presses the ledge pet down, crush=' + crushed);
+  ok(!base.onPlatform, 'ledge pet released from the ledge after the press');
+
+  // ③ 停下来以后就失去这个性质
+  run(w, 2500);
+  ok(!other.crushArmed, 'the crush property is gone once the pet has come to rest');
 });
 
 // ---------------------------------------------------------------- 输出

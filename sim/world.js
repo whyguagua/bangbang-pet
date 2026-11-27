@@ -95,6 +95,10 @@ class World {
       placedAt: -Infinity,
       // 上一帧的 y：判断「这一帧是不是从上面踩下来」用（用户 m07952 的踩塌条件）
       prevY: 0,
+      // 被鼠标拎起来过 → 身子底部带「踩塌」性质；停下来（速度 < CRUSH_ARM_MIN_SPEED）
+      // 就失去它，恢复成普通精灵（用户 m08505）
+      crushArmed: false,
+      crushSlowAt: 0,          // 开始「慢下来」的时间戳，持续 CRUSH_ARM_LINGER 才真正失效
       samples: []
     };
 
@@ -397,6 +401,9 @@ class World {
     e.ignorePlatforms = false;
     e.freeFall = false;     // 被抓住了：之后松开按「主动放上去」算（用户 2026-11-06）
     e.passOnLand = false;
+    // 手拎起来的那只，身子底部才有「踩塌」性质（用户 m08505）：松手落下、砸到站在平台上的
+    // 同伴头上时把人压下去；一旦它自己停下来（见 tick 里的 CRUSH_ARM_MIN_SPEED）就失效。
+    e.crushArmed = true;
     // 站在窗口底框 / 同伴头上时，单纯点一下不该把人弄掉（用户 m04930）：
     // 先不动 onPlatform / onHeadId，记下按下位置，真拖走时（pointerMove 里）
     // 再摘掉；原地松手就保持原样。
@@ -614,6 +621,19 @@ class World {
       if (e.physicsOn && !e.dragging) {
         e.prevY = e.y;        // 本帧起点（判断「从上面踩下来」用，用户 m07952）
         const ev = physics.step(e, dt, env);
+        // 拎起来时带上的「踩塌」性质只维持到它自己停下来（用户 m08505）：
+        // 速度掉到 CRUSH_ARM_MIN_SPEED 以下并持续一小会儿（CRUSH_ARM_LINGER）就恢复成普通精灵，
+        // 之后自己走、自己跳都不再压塌别人。松手那一帧速度本来就是 0，所以必须留这个宽限。
+        if (e.crushArmed) {
+          if (Math.hypot(e.vx, e.vy) >= C.CRUSH_ARM_MIN_SPEED) {
+            e.crushSlowAt = 0;
+          } else if (!e.crushSlowAt) {
+            e.crushSlowAt = now;
+          } else if (now - e.crushSlowAt >= C.CRUSH_ARM_LINGER) {
+            e.crushArmed = false;
+            e.crushSlowAt = 0;
+          }
+        }
         if (ev && ev.landed) {
           ev.id = e.id;
           events.push(ev);
@@ -969,6 +989,9 @@ class World {
    * 返回是否真的压塌了（调用方据此让上面那位先弹开、不钉在正在下掉的底座头上）。
    */
   crushPlatform(best, by, events) {
+    // 只有「被鼠标拎起来、还在动」的那只才有踩塌性质（用户 m08505）：
+    // 自己走上去、自己跳上去、被别的精灵挤上去，都不压塌，照常弹一下/站住。
+    if (!by || !by.crushArmed) return false;
     if (!best || !best.onPlatform || best.ignorePlatforms) return false;
     const line = best.platformLine;
     best.onPlatform = false;
