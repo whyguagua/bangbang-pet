@@ -123,4 +123,29 @@ function anyUsable(platforms, floorLine) {
   return platforms.some(p => floorLine - (p.y + p.h) >= C.PLATFORM_MIN_GAP);
 }
 
-module.exports = { normalize, findLanding, supportAt, isOccluded, covers, anyUsable };
+/**
+ * 某一点上最上层的窗口（z 最小）——「精灵站在窗口底框上时不要抢优先级」用（用户 m08663）。
+ * 探测点取底框线往上 PLATFORM_YIELD_PROBE 像素：线本身是窗口边界，压线那一点谁的都不算。
+ */
+function topCovering(platforms, px, py) {
+  let top = null;
+  for (const p of platforms) {
+    if (!covers(p, px, py)) continue;
+    if (!top || p.z < top.z) top = p;
+  }
+  return top;
+}
+
+/**
+ * 站在 platform 这条底框上、脚边中心 cx 的角色，该不该「让出置顶」（用户 m08663）：
+ * 只有当压在这个位置上的最上层窗口**就是它踩着的那扇窗口**时才让 —— 否则精灵是站在别的窗口的边框上，
+ * 这时候退到后面只会莫名其妙消失，不如照常显示。
+ */
+function shouldYield(platforms, platform, cx, line) {
+  if (!platform) return false;
+  const top = topCovering(platforms, cx, line - C.PLATFORM_YIELD_PROBE);
+  if (!top) return false;
+  return top.x === platform.x && top.y === platform.y && top.w === platform.w && top.h === platform.h;
+}
+
+module.exports = { normalize, findLanding, supportAt, isOccluded, covers, anyUsable, topCovering, shouldYield };

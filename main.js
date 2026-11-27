@@ -20,6 +20,7 @@ const sprite = require('./sim/sprite');
 const { World } = require('./sim/world');
 const configStore = require('./sim/config');
 const fullscreen = require('./sim/fullscreen');
+const platformModel = require('./sim/platform-model');
 const { PlatformFeed } = require('./host/platforms');
 const { WindowHost } = require('./host/win');
 const { TrayHost } = require('./host/tray');
@@ -407,6 +408,8 @@ function startFeed() {
         out.push({ x: w.x, y: w.y, w: w.w, h: w.h, z: w.z });
       }
       world.setPlatforms(out, world.time);
+      // 踩在别的窗口底框上时不要盖住那扇窗口（用户 m08663）
+      updateYields(out);
       // 全屏看视频 / 打游戏时把精灵收起来（用户 m05900），回到普通窗口再放出来
       watchFullscreen(list);
       // 候选数量变化时记一行：没有这行就无法从日志里确认采集端是活着还是卡死了
@@ -421,6 +424,41 @@ function startFeed() {
     }
   });
   feed.start();
+}
+
+/**
+ * 「踩在谁的底框上，就让到谁后面」（用户 m08663）。
+ * 照片里精灵站在 Edge 小窗口的底框上，把窗口下端挡住了 —— 它踩的那条线就是那扇窗口的底边，
+ * 整个身子都压在这扇窗口里，这时候不该抢置顶。判据见 sim/platform-model.js 的 shouldYield：
+ * 只有「压住这个位置的最上层窗口就是它踩着的那扇」才让位；站在别的窗口边框上（身子露在别处）
+ * 照常置顶显示，免得精灵莫名其妙消失。
+ */
+const yieldState = new Map();   // 每个角色上一次的「让位」状态，只在变化时打日志
+
+function updateYields(platforms) {
+  if (!world || !host) return;
+  const list = platforms || [];
+  for (const e of world.entities) {
+    let want = false;
+    if (e.onPlatform && e.platformLine) {
+      const box = world.boxOf(e);
+      const cx = box.x + box.w / 2;
+      let on = null;
+      for (const p of list) {
+        if (Math.abs(p.y + p.h - e.platformLine) > 0.5) continue;
+        if (cx < p.x || cx > p.x + p.w) continue;
+        on = p;
+        break;
+      }
+      want = platformModel.shouldYield(list, on, cx, e.platformLine);
+    }
+    const was = yieldState.get(e.id) || false;
+    if (was !== want) {
+      yieldState.set(e.id, want);
+      log('[yield] ' + e.name + (want ? ' 踩在窗口底框上，让位（取消置顶）' : ' 恢复置顶'));
+    }
+    host.setYield(e.id, want);
+  }
 }
 
 /**

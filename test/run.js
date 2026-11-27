@@ -2098,6 +2098,30 @@ test('68 only a mouse-picked pet presses a ledge pet down (m08505)', () => {
   ok(!other.crushArmed, 'the crush property is gone once the pet has come to rest');
 });
 
+// ---------------------------------------------------------------- 69 踩在窗口底框上时不抢优先级（m08663）
+
+test('69 standing on a window ledge yields z-order to that window (m08663)', () => {
+  const platformModel = require('../sim/platform-model');
+  // A 是小窗口（底边 500，在最上层 z=2），B 是大窗口在它后面（z=5），C 是更前面的浮层（z=0）
+  const A = { x: 200, y: 300, w: 800, h: 200, z: 2 };
+  const B = { x: 0, y: 100, w: 1280, h: 900, z: 5 };
+  const list = [A, B];
+
+  ok(platformModel.topCovering(list, 600, 496) === A, 'the small window is on top above its own bottom edge');
+  ok(platformModel.shouldYield(list, A, 600, 500), 'pet standing on the small window gives way to it');
+
+  // 站在后面那扇大窗口的底框上（A 够不到那个高度）→ 也让位给 B
+  ok(platformModel.shouldYield(list, B, 600, 1000), 'pet on the big window ledge gives way to the big window');
+
+  // 有更靠前的浮层压在这个位置上 → 踩着的那扇窗口并不是最上层，精灵照常显示（不让位）
+  const C = { x: 400, y: 200, w: 300, h: 400, z: 0 };
+  ok(!platformModel.shouldYield([A, B, C], A, 500, 500),
+    'when another window floats above, the pet keeps its normal z-order');
+
+  // 没有平台就没有让位
+  ok(!platformModel.shouldYield(list, null, 600, 500), 'no platform -> no yielding');
+});
+
 // ---------------------------------------------------------------- 输出
 const summary = [
   '===== 邦邦桌宠 v3 仿真层单测 =====',
