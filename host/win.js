@@ -57,35 +57,10 @@ class WindowHost {
       if (it.coverHidden) return;                  // 全屏时藏起来的别又拉出来
       if (it.win.isMinimized()) it.win.restore();
       if (!it.win.isVisible()) it.win.showInactive();
-      // 踩在别的窗口底框上、正压着那扇窗口的精灵要让出置顶（用户 m08663）：
-      // 这时候不能把它拎回最前，否则又把人家窗口盖住了。
-      if (it.yield) return;
       if (!this.topmost) return;
       it.win.setAlwaysOnTop(true, 'screen-saver');
       it.win.moveTop();
     });
-  }
-
-  /**
-   * 「站在这扇窗口的底框上时不要抢优先级」（用户 m08663）。
-   * on=true：取消置顶并压到最底（此时压住这个位置的就是它踩着的那扇窗口，正好挡住它）；
-   * on=false：恢复成普通的置顶精灵。
-   * 只在状态切换时动一次，不要每帧调。
-   */
-  setYield(id, on) {
-    const it = this.items.get(id);
-    if (!it || it.dead || !it.win || it.win.isDestroyed()) return;
-    const want = !!on;
-    if (it.yield === want) return;
-    it.yield = want;
-    if (it.coverHidden) return;                    // 全屏藏着的等它出来再说
-    if (want) {
-      it.win.setAlwaysOnTop(false);
-      it.win.moveBottom();
-    } else if (this.topmost) {
-      it.win.setAlwaysOnTop(true, 'screen-saver');
-      it.win.moveTop();
-    }
   }
 
   /**
@@ -113,10 +88,6 @@ class WindowHost {
       if (!covered && it.coverHidden) {
         it.coverHidden = false;
         it.win.showInactive();
-        if (it.yield) {                          // 让位给窗口的不抬回最前（用户 m08663）
-          it.win.setAlwaysOnTop(false);
-          return;
-        }
         if (this.topmost) {
           it.win.setAlwaysOnTop(true, 'screen-saver');
           it.win.moveTop();
@@ -136,7 +107,6 @@ class WindowHost {
     const it = this.items.get(id);
     if (!it || it.dead || !it.win || it.win.isDestroyed()) return;
     if (it.coverHidden) return;
-    if (it.yield) return;                        // 正在让位给窗口的，别再拎回最前（用户 m08663）
     if (it.entity && it.entity.dragging) return;
     it.win.setAlwaysOnTop(true, 'screen-saver');
     it.win.moveTop();
@@ -151,7 +121,6 @@ class WindowHost {
     if (typeof item.reviveTimer.unref === 'function') item.reviveTimer.unref();
     if (item.win.isMinimized()) item.win.restore();
     if (!item.win.isVisible()) item.win.showInactive();
-    if (item.yield) return;                      // 让位给窗口的恢复可见即可，别抬到最前（m08663）
     if (this.topmost) {
       item.win.setAlwaysOnTop(true, 'screen-saver');
       item.win.moveTop();
@@ -369,10 +338,6 @@ class WindowHost {
     this.topmost = !!on;
     this.items.forEach(it => {
       if (it.dead) return;
-      if (it.yield) {                            // 让位中的保持不变（用户 m08663）
-        it.win.setAlwaysOnTop(false);
-        return;
-      }
       it.win.setAlwaysOnTop(!!on, 'screen-saver');
       if (on) it.win.moveTop();
     });
