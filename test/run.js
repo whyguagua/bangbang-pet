@@ -483,7 +483,9 @@ test('15 world adapts to any workArea (incl. negative origin / tall bar)', () =>
     { x: 0, y: 0, width: 3840, height: 2080 }
   ];
   areas.forEach(a => {
-    const w = makeWorld({ area: a });
+    // 这个用例只验「世界适配任意工作区」，关掉 AI 行为：否则 6 秒末尾可能正好在跳跃中，
+    // grounded 断言会随大跳概率变化而假失败（用户 m08603 调概率时暴露）。
+    const w = makeWorld({ area: a, behave: false });
     const e = w.entities[0];
     e.x = a.x + 30;
     e.y = -500;

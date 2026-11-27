@@ -67,7 +67,8 @@ module.exports = {
   CENTER_MARGIN: 250,
   SMALL_JUMP_MIN: 280,
   SMALL_JUMP_MAX: 440,
-  BIG_JUMP_CHANCE: 0.18,   // AI 大跳概率（0.08 时实测 300 秒才 2~4 次，几乎看不到，调高）
+  BIG_JUMP_CHANCE: 0.13,   // AI 大跳概率（0.08 时实测 300 秒才 2~4 次，几乎看不到，调高；
+                           // 用户 m08603「大跳频率稍微降一点」：0.18 → 0.13）
   BIG_JUMP_MAX_VY: 2500,
 
   // ================= 踩头反弹 =================
