@@ -1,7 +1,7 @@
 {
   "name": "bangbang-pet",
   "productName": "邦邦桌宠",
-  "version": "3.0.0",
+  "version": "3.1.0",
   "description": "邦邦桌宠：千早爱音/长崎素世/丰川祥子三个角色同框的桌面宠物，各自独立设置，带物理引擎（重力+弹跳）。",
   "main": "main.js",
   "author": "why",
