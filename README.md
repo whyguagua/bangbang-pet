@@ -6,7 +6,9 @@
 
 ## 下载（Windows 版）
 
-**[⬇️ 下载 邦邦桌宠 v3.0.0 · Windows x64（约 112 MB）](https://github.com/whyguagua/bangbang-pet/releases/latest)**
+**[⬇️ 下载 邦邦桌宠 v3.1.0 · Windows x64（约 112 MB）](https://github.com/whyguagua/bangbang-pet/releases/tag/v3.1.0)**
+
+> 全部版本见 [Releases](https://github.com/whyguagua/bangbang-pet/releases)。v3.1.0 = 当前版本（踩塌只认鼠标拎起来的那只、大跳概率降到 0.13、去掉「踩在窗口底框上让出置顶」）。
 
 解压到任意目录 → 双击 `邦邦桌宠.exe`，绿色版免安装（配置存在 `%APPDATA%\邦邦桌宠\config.json`，删掉即恢复默认）。
 
